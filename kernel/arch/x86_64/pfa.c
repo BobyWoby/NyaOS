@@ -208,7 +208,7 @@ pageframe_t kalloc_frames(size_t frames) {
 
     size_t last_start = npages - frames;
 
-    for (size_t start = 0; start < last_start; ++start) {
+    for (size_t start = 0; start <= last_start; ++start) {
         if (!range_is_free(start, frames)) {
             continue;
         }

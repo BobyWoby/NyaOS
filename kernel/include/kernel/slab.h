@@ -48,7 +48,7 @@ typedef struct cache{
     slab_ht buf2bufctl;
     kmem_slab *head, *tail, *fl_ptr;
     const char *name;
-    size_t size, align; // object size
+    size_t size, align, stride, link_offset; // object size
     kmem_slab hslab, tslab;
 } kmem_cache;
 

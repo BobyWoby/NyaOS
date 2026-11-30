@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "stdlib.h"
+
 static kmem_cache cache_cache;
 
 kmem_cache* caches[12];  // statically pre-built caches in powers of 2
@@ -17,6 +19,10 @@ uint64_t hash(uintptr_t in, int sz) { return in % sz; }
 
 size_t hash_buf(slab_ht* ht, uintptr_t buf_addr) {
     return (size_t)hash((uint64_t)buf_addr, ht->capacity);
+}
+
+static size_t align_up(size_t value, size_t alignment) {
+    return (value + alignment - 1) & ~(alignment - 1);
 }
 
 static void cache_init(kmem_cache* cache, size_t size, const char* name) {
@@ -109,46 +115,36 @@ void kmem_cache_init(kmem_cache* cache, size_t size) { cache->size = size; }
 void slab_alloc_init() {
     cache_cache.size = sizeof(kmem_cache);
     // 0 out the head and tail slabs
-    memset(&cache_cache.hslab, 0, sizeof(kmem_slab));
-    memset(&cache_cache.tslab, 0, sizeof(kmem_slab));
-
-    cache_cache.head = &cache_cache.hslab;
-    cache_cache.tail = &cache_cache.tslab;
-    cache_cache.head->prev = NULL;
-    cache_cache.head->next = cache_cache.tail;
-    cache_cache.head->freelist = NULL;
-    cache_cache.head->refs = 0;
-
-    cache_cache.tail->prev = cache_cache.head;
-    cache_cache.tail->prev = cache_cache.head;
-    cache_cache.tail->freelist = NULL;
-    cache_cache.tail->refs = 0;
-
-    cache_cache.fl_ptr = cache_cache.tail;
-    cache_cache.name = "cache_cache";
+    cache_init(&cache_cache, sizeof(kmem_cache), "cache_cache");
 
     kmem_cache_grow(&cache_cache);
 
     for (int i = 0; i < INITIAL_SLAB_CNT; ++i) {
         caches[i] = (kmem_cache*)kmem_cache_alloc(&cache_cache);
-        caches[i]->size = 2 << i;
-        memset(&caches[i]->hslab, 0, sizeof(kmem_slab));
-        memset(&caches[i]->tslab, 0, sizeof(kmem_slab));
-        caches[i]->head = &caches[i]->hslab;
-        caches[i]->tail = &caches[i]->tslab;
-        caches[i]->fl_ptr = caches[i]->head;
-        // TODO: Implement sprintf so I can actually name my shi
-        //  sprintf(); //
-        caches[i]->name = "tmp";
+        if (!caches[i]) {
+            printf("Failed to initialize slab allocator\n");
+            abort();
+            return;
+        }
+        cache_init(caches[i], 2 << i, "tmp");
     }
 }
 
 kmem_cache* kmem_cache_create(char* name, size_t size, int align) {
     // create the cache
     kmem_cache* cache = kmem_cache_alloc(&cache_cache);
+
     cache_init(cache, size, name);
+    cache->align = align;
+    if (cache->align < _Alignof(void*)) {
+        cache->align = _Alignof(void*);
+    }
+
+    cache->link_offset = align_up(size, _Alignof(void*));
+    cache->stride = align_up(cache->link_offset + sizeof(void*), cache->align);
+
     cache->buf2bufctl = ht_init();
-    return NULL;
+    return cache;
 }
 
 // insert the slab before it (pass cache->tail to append)
@@ -194,6 +190,8 @@ void kmem_cache_grow(kmem_cache* cache) {
         size_t eff_size = cache->size + sizeof(kmem_bufctl);
 
         new_slab->buf_cnt = (PAGE_SIZE - sizeof(kmem_slab)) / eff_size;
+
+        size_t count = (slab_addr - (uintptr_t)pstart) / cache->stride;
 
         void* p;
         for (p = pstart; p + eff_size < (void*)new_slab; p += eff_size) {

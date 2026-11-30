@@ -10,7 +10,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TESTS = pathlib.Path(__file__).resolve().parent
 CASES = {
-    "pfa": ("single", "ranges", "boundaries", "exhaustion"),
+    "pfa": ("single", "ranges", "boundaries", "exhaustion", "last_frame", "memory_map", "high_memory"),
     "slab": ("initial_lists", "creation", "small", "tiny", "large", "generic", "failure", "hash_growth", "reap_live"),
 }
 
@@ -55,6 +55,8 @@ def main():
                         detail = (f"signal {signal.Signals(-result.returncode).name}"
                                   if result.returncode < 0 else f"exit {result.returncode}")
                         print(f"FAIL {name} ({detail})", flush=True)
+                        if result.stdout:
+                            print(result.stdout.strip(), flush=True)
                         if result.stderr:
                             print(result.stderr.strip(), flush=True)
                 except subprocess.TimeoutExpired:
