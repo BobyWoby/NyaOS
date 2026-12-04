@@ -59,7 +59,7 @@ int map_page_2m(uint64_t paddr, uint64_t vaddr, uint64_t flags) {
 
     bool user = (flags & PAGE_US) != 0;
 
-    uintptr_t* pdpt = next_table(pml4, pml4idx, user);
+    uintptr_t* pdpt = next_table(curr_pt, pml4idx, user);
     if (!pdpt) {
         return -1;
     }
@@ -112,7 +112,7 @@ uintptr_t addrs_create(unsigned int parent_pid, unsigned int child_pid) {
     (void)parent_pid;
     (void)child_pid;
     uintptr_t root_phys = (uintptr_t)kalloc_frame();
-    if (!root_phys) return NULL;
+    if (!root_phys) return (uintptr_t)NULL;
 
     uint64_t* root = (uint64_t*)phys_to_virt(root_phys);
     memset(root, 0, PAGE_SIZE);
@@ -126,6 +126,8 @@ void paging_init() {
     __asm__ __volatile__("cli");
     offset = hhdm_request.response->offset;
     pml4 = (uint64_t*)((uint64_t)kalloc_frame() + offset);
+
+    curr_pt = pml4;
 
     for (int i = 0; i < 512; ++i) {
         pml4[i] = 0;
@@ -167,7 +169,6 @@ void paging_init() {
             abort();
         }
     }
-    curr_pt = pml4;
 
     __asm__ volatile("mov %0, %%cr3" : : "r"((uint64_t)pml4 - offset) : "memory");
 

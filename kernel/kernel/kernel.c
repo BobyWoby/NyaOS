@@ -32,7 +32,6 @@ __attribute__((
     LIMINE_REQUESTS_END_MARKER;
 
 extern void enable_sse();
-extern void jump_usermode();
 
 void key_down(KEY kc) {
     char c;
@@ -56,7 +55,6 @@ void test_user_function() {
 }
 
 static const uint8_t user_code[] = {
-
     0x48, 0xC7, 0xC0, 0x00, 0x00, 0x00, 0x00,  // mov rax,0x0
     0xcd, 0x80,                                // interrupt 0x80 should be a syscall
     0xeb, 0xfe                                 // loop forever

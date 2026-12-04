@@ -25,12 +25,14 @@ static size_t align_up(size_t value, size_t alignment) {
     return (value + alignment - 1) & ~(alignment - 1);
 }
 
-static void cache_init(kmem_cache* cache, size_t size, const char* name) {
+static void cache_init(kmem_cache* cache, size_t size, const char* name, size_t alignment) {
     memset(cache, 0, sizeof(*cache));
     cache->size = size;
     cache->name = name;
     cache->head = &cache->hslab;
     cache->tail = &cache->tslab;
+    cache->link_offset = align_up(size, _Alignof(void*));
+    cache->stride = align_up(cache->link_offset + sizeof(void*), alignment);
 
     cache->head->next = cache->tail;
     cache->tail->prev = cache->head;
@@ -115,7 +117,7 @@ void kmem_cache_init(kmem_cache* cache, size_t size) { cache->size = size; }
 void slab_alloc_init() {
     cache_cache.size = sizeof(kmem_cache);
     // 0 out the head and tail slabs
-    cache_init(&cache_cache, sizeof(kmem_cache), "cache_cache");
+    cache_init(&cache_cache, sizeof(kmem_cache), "cache_cache", _Alignof(kmem_cache));
 
     kmem_cache_grow(&cache_cache);
 
@@ -126,7 +128,7 @@ void slab_alloc_init() {
             abort();
             return;
         }
-        cache_init(caches[i], 2 << i, "tmp");
+        cache_init(caches[i], 2 << i, "tmp", _Alignof(void*));
     }
 }
 
@@ -134,7 +136,7 @@ kmem_cache* kmem_cache_create(char* name, size_t size, int align) {
     // create the cache
     kmem_cache* cache = kmem_cache_alloc(&cache_cache);
 
-    cache_init(cache, size, name);
+    cache_init(cache, size, name, align);
     cache->align = align;
     if (cache->align < _Alignof(void*)) {
         cache->align = _Alignof(void*);
@@ -187,28 +189,27 @@ void kmem_cache_grow(kmem_cache* cache) {
         new_slab->freelist = pstart;
         new_slab->pstart = pstart;
 
-        size_t eff_size = cache->size + sizeof(kmem_bufctl);
-
-        new_slab->buf_cnt = (PAGE_SIZE - sizeof(kmem_slab)) / eff_size;
+        // size_t eff_size = cache->size + sizeof(kmem_bufctl);
 
         size_t count = (slab_addr - (uintptr_t)pstart) / cache->stride;
+        new_slab->buf_cnt = count;
 
-        void* p;
-        for (p = pstart; p + eff_size < (void*)new_slab; p += eff_size) {
-            void** tmp = p + cache->size;
-            *tmp = p + eff_size;
+        for (size_t i = 0; i < count; ++i) {
+            uintptr_t object = (uintptr_t)pstart + (i * cache->stride);
+
+            void* next = (void*)(object + cache->stride);
+            if (i + 1 >= count) next = NULL;
+
+            *(void**)(object + cache->link_offset) = next;
         }
-
-        void** tmp = (p - sizeof(void*));
-        *tmp = NULL;
     } else {
         // large object cache
         size_t bytes = cache->size * BUFS_PER_SLAB;  // at least this many buffers
         size_t frames = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
-        void* pstart = (void*)phys_to_virt((uint64_t)kalloc_frames(frames));
+        uintptr_t buf_frames_start = phys_to_virt((uint64_t)kalloc_frames(frames));
 
-        // fit as many buffers as possibl
-        size_t buffers = frames * PAGE_SIZE / cache->size;
+        // fit as many buffers as possible with the alignment
+        size_t buffers = frames * PAGE_SIZE / cache->stride;
 
         size_t slab_frames =
             (sizeof(kmem_slab) + buffers * sizeof(kmem_bufctl) + PAGE_SIZE - 1) / PAGE_SIZE;
@@ -218,19 +219,19 @@ void kmem_cache_grow(kmem_cache* cache) {
 
         kmem_bufctl* buf_start = (kmem_bufctl*)(new_slab + 1);
         new_slab->freelist = buf_start;
-        new_slab->pstart = pstart;
-
+        new_slab->pstart = (void*)buf_frames_start;
         new_slab->buf_cnt = buffers;
 
-        // TODO: rewrite this loop to be cleaner
         for (int i = 0; i < new_slab->buf_cnt; ++i) {
             kmem_bufctl* buf = buf_start + i;
-            buf->buf = (void*)((uintptr_t)pstart + (i * cache->size));
+            buf->buf = (void*)((uintptr_t)buf_frames_start + (i * cache->stride));
+
             buf->next = NULL;
             if (i < new_slab->buf_cnt - 1) {
                 // this should be right?
                 buf->next = (kmem_bufctl*)((uintptr_t)buf + sizeof(kmem_bufctl));
             }
+
             buf->back = new_slab;
         }
     }
